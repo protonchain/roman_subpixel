@@ -15,9 +15,9 @@ OUT_DIR = Path("subpixel_review_outputs")
 OUT_DIR.mkdir(exist_ok=True)
 
 # -------------------------------------------------------------------------
-# 1. TONY SOHN'S 18-SCA DERIVATIVE-BASED PIXEL SCALES (arcsec / pixel)
+# 1. TONY SOHN'S 18-WFI DERIVATIVE-BASED PIXEL WFILES (arcsec / pixel)
 # -------------------------------------------------------------------------
-SCA_DATA = [
+WFI_DATA = [
     ("WFI01", 0.1102, 0.1081, 0.1092),
     ("WFI02", 0.1094, 0.1058, 0.1076),
     ("WFI03", 0.1085, 0.1032, 0.1058),
@@ -37,7 +37,7 @@ SCA_DATA = [
     ("WFI17", 0.1083, 0.1068, 0.1075),
     ("WFI18", 0.1075, 0.1046, 0.1060),
 ]
-df_sca = pd.DataFrame(SCA_DATA, columns=["sca", "x_scale", "y_scale", "global_scale"])
+df_sca = pd.DataFrame(WFI_DATA, columns=["sca", "x_scale", "y_scale", "global_scale"])
 
 MEAN_SX = df_sca["x_scale"].mean()       # 0.108872 "/pix
 MEAN_SY = df_sca["y_scale"].mean()       # 0.106133 "/pix
@@ -147,12 +147,12 @@ def evaluate_across_scas(arcsec_offsets, target_phases):
 # -------------------------------------------------------------------------
 # 5. PRINT SUMMARY TABLE TO CONSOLE
 # -------------------------------------------------------------------------
-print("18-SCA Pixel Scale Stats (arcsec/pix):")
+print("18-WFI Pixel Scale Stats (arcsec/pix):")
 print(f"  X: mean={MEAN_SX:.4f}, min={df_sca['x_scale'].min():.4f}, max={df_sca['x_scale'].max():.4f}")
 print(f"  Y: mean={MEAN_SY:.4f}, min={df_sca['y_scale'].min():.4f}, max={df_sca['y_scale'].max():.4f}")
 print(f"  G: mean={MEAN_SG:.4f}\n")
 
-print(f"{'Pattern':<8} | {'Legacy CovRad':>13} | {'New CovRad':>10} | {'New MaxErr (18 SCA)':>19} | {'SUR MaxErr (18 SCA)':>19}")
+print(f"{'Pattern':<8} | {'Legacy CovRad':>13} | {'New CovRad':>10} | {'New MaxErr (18 WFI)':>19} | {'SUR MaxErr (18 WFI)':>19}")
 print("-" * 82)
 for n in range(2, 10):
     tgt = TARGET_PHASES_SYMM[n]
@@ -171,7 +171,7 @@ for n in range(2, 10):
     print(f"SUB{n:<5} | {leg_cov:>13.4f} | {sub_cov:>10.4f} | {sub_err.max():>16.4f} px | {sur_err.max():>16.4f} px")
 
 # -------------------------------------------------------------------------
-# 6. FIGURE 1: SCALE ERROR BUDGET ACROSS ALL 18 SCAs
+# 6. FIGURE 1: WFILE ERROR BUDGET ACROSS ALL 18 WFIs
 # -------------------------------------------------------------------------
 fig, axes = plt.subplots(1, 2, figsize=(13, 4.9), sharey=True)
 x_idx = np.arange(18)
@@ -198,13 +198,13 @@ for ax, col, label, aniso_ref in [
     ax.legend(fontsize=8.5, loc="upper right")
 
 axes[0].set_ylabel("Commanded / Actual Pixel Throw Error (%)")
-fig.suptitle("Roman WFI Scale Error Budget Across 18 SCAs (Tony's SIAF Scales)", fontsize=13, fontweight="bold")
+fig.suptitle("Roman WFI Scale Error Budget Across 18 WFIs (Tony's SIAF Scales)", fontsize=13, fontweight="bold")
 fig.tight_layout()
 fig.savefig(OUT_DIR / "fig1_scale_budget.png", dpi=180)
 plt.close(fig)
 
 # -------------------------------------------------------------------------
-# 7. FIGURE 2: LEGACY NIRCAM vs NEW PURE SUB PHASES (MOD 1, ALL 18 SCAs)
+# 7. FIGURE 2: LEGACY NIRCAM vs NEW PURE SUB PHASES (MOD 1, ALL 18 WFIs)
 # -------------------------------------------------------------------------
 fig, axes = plt.subplots(2, 4, figsize=(14.5, 7.6), sharex=True, sharey=True)
 for idx, n in enumerate(range(2, 10)):
@@ -215,9 +215,9 @@ for idx, n in enumerate(range(2, 10)):
     sub_ach, _ = evaluate_across_scas(sub_arc, tgt)
 
     ax.scatter(leg_ach[:, :, 0].ravel(), leg_ach[:, :, 1].ravel(),
-               s=18, alpha=0.35, color="#d62728", marker="x", label="Legacy (18 SCAs)")
+               s=18, alpha=0.35, color="#d62728", marker="x", label="Legacy (18 WFIs)")
     ax.scatter(sub_ach[:, :, 0].ravel(), sub_ach[:, :, 1].ravel(),
-               s=22, alpha=0.55, color="#1f77b4", marker="o", label="New SUB (18 SCAs)")
+               s=22, alpha=0.55, color="#1f77b4", marker="o", label="New SUB (18 WFIs)")
     ax.scatter(tgt[:, 0], tgt[:, 1], s=70, facecolors="none", edgecolors="k", lw=1.4, label="Target")
 
     leg_cov = np.mean([covering_radius(leg_ach[i]) for i in range(18)])
@@ -235,7 +235,7 @@ for ax in axes[1, :]:
 for ax in axes[:, 0]:
     ax.set_ylabel("Subpixel Y Phase (mod 1)", fontsize=9.5)
 
-fig.suptitle("Unit-Cell Subpixel Phase Coverage Across All 18 SCAs: Legacy NIRCam vs. Proposed Pure SUB",
+fig.suptitle("Unit-Cell Subpixel Phase Coverage Across All 18 WFIs: Legacy NIRCam vs. Proposed Pure SUB",
              fontsize=13, fontweight="bold")
 fig.tight_layout()
 fig.savefig(OUT_DIR / "fig2_legacy_vs_new_phases.png", dpi=180)
@@ -296,14 +296,14 @@ for k in k_steps:
     rms_errs_011.append(np.sqrt(np.mean(e_011**2)))
 
 fig, ax = plt.subplots(figsize=(8.2, 4.8))
-ax.plot(k_steps, max_errs_011, "o--", color="#d62728", label='Worst SCA error (0.1100" isotropic)')
-ax.plot(k_steps, max_errs_aniso, "o-", color="#1f77b4", lw=2, label='Worst SCA error (0.1089"/0.1061" anisotropic)')
-ax.plot(k_steps, rms_errs_aniso, "s-", color="#2ca02c", lw=2, label='18-SCA RMS error (anisotropic)')
+ax.plot(k_steps, max_errs_011, "o--", color="#d62728", label='Worst WFI error (0.1100" isotropic)')
+ax.plot(k_steps, max_errs_aniso, "o-", color="#1f77b4", lw=2, label='Worst WFI error (0.1089"/0.1061" anisotropic)')
+ax.plot(k_steps, rms_errs_aniso, "s-", color="#2ca02c", lw=2, label='18-WFI RMS error (anisotropic)')
 ax.axhline(0.05, color="gray", ls=":", label="0.05 px reference line")
 ax.axhline(0.10, color="gray", ls="--", label="0.10 px reference line")
 ax.set_xticks(k_steps)
 ax.set_xlabel("Integer Pixel Step Magnitude k (pixels; k=0 is pure SUB, k=1 is SUR)", fontsize=10)
-ax.set_ylabel("Subpixel Phase Error Across 18 SCAs (pixels)", fontsize=10)
+ax.set_ylabel("Subpixel Phase Error Across 18 WFIs (pixels)", fontsize=10)
 ax.set_title("Phase Drift Across FoV vs. Integer Pixel Throw Size (Example: SUB4 / SUR4)", fontsize=11, fontweight="bold")
 ax.grid(alpha=0.3)
 ax.legend(fontsize=8.5)
@@ -412,7 +412,7 @@ fig.savefig(OUT_DIR / "fig6_sur_actual_positions.png", dpi=180)
 plt.close(fig)
 
 # -------------------------------------------------------------------------
-# 12. FIGURE 7 (NEW): SUR SUBPIXEL PHASES ACROSS ALL 18 SCAs (MOD 1)
+# 12. FIGURE 7 (NEW): SUR SUBPIXEL PHASES ACROSS ALL 18 WFIs (MOD 1)
 # -------------------------------------------------------------------------
 fig, axes = plt.subplots(2, 4, figsize=(14.5, 7.6), sharex=True, sharey=True)
 for idx, n in enumerate(range(2, 10)):
@@ -423,7 +423,7 @@ for idx, n in enumerate(range(2, 10)):
     sur_ach, sur_err = evaluate_across_scas(sur_arc, tgt)
 
     ax.scatter(sur_ach[:, :, 0].ravel(), sur_ach[:, :, 1].ravel(),
-               s=22, alpha=0.55, color="#2ca02c", marker="o", label="SUR (18 SCAs)")
+               s=22, alpha=0.55, color="#2ca02c", marker="o", label="SUR (18 WFIs)")
     ax.scatter(tgt[:, 0], tgt[:, 1], s=75, facecolors="none", edgecolors="k", lw=1.4, label="Target")
 
     sur_cov = np.mean([covering_radius(sur_ach[i]) for i in range(18)])
@@ -441,7 +441,7 @@ for ax in axes[1, :]:
 for ax in axes[:, 0]:
     ax.set_ylabel("Subpixel Y Phase (mod 1)", fontsize=9.5)
 
-fig.suptitle("SUR Unit-Cell Subpixel Phase Coverage Across All 18 SCAs (With ±1 Pixel Integer Steps)",
+fig.suptitle("SUR Unit-Cell Subpixel Phase Coverage Across All 18 WFIs (With ±1 Pixel Integer Steps)",
              fontsize=13, fontweight="bold")
 fig.tight_layout()
 fig.savefig(OUT_DIR / "fig7_sur_phases_18sca.png", dpi=180)
