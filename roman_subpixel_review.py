@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
 Roman WFI Subpixel Dither Tiger Team — Analysis & PRD Candidate Generator
-Generates Friday review figures and candidate PRD dither tables.
+Generates Friday review figures (phase space + actual positions + SURs)
+and candidate PRD dither tables.
 """
 
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
 from pathlib import Path
 
 OUT_DIR = Path("subpixel_review_outputs")
@@ -62,8 +64,7 @@ LEGACY_ARCSEC = {
 }
 
 # -------------------------------------------------------------------------
-# 3. TARGET FRACTIONAL PHASES (swap in verbatim JWST-STScI-001738 Table 6
-#    values here if any ordering/sign differs)
+# 3. TARGET FRACTIONAL PHASES & SUR INTEGER OFFSETS
 # -------------------------------------------------------------------------
 TARGET_PHASES_SYMM = {
     2: [(0.0, 0.0), (0.5, 0.5)],
@@ -76,18 +77,14 @@ TARGET_PHASES_SYMM = {
     9: [(i/3, j/3) for j in range(3) for i in range(3)],   # Symmetric 3x3
 }
 
-# Staggered alternatives for N=4 and N=9 (no shared X or Y subpixel phase)
 STAGGERED_ALTS = {
-    # Optimal 2D staggered 4-pt (min 2D dist 0.518 vs 0.500 for 2x2 box; distinct X & Y)
     "SUB4_staggered_2D": [(0.0, 0.0), (0.50, 0.134), (0.134, 0.50), (0.634, 0.634)],
-    # Uniform 1D Latin-hypercube 4-pt (exact 0.25 spacing in X and Y)
     "SUB4_staggered_1D": [(0.0, 0.0), (0.25, 0.50), (0.50, 0.75), (0.75, 0.25)],
-    # Staggered 9-pt Latin-hypercube (distinct X and Y on 1/9 grid)
     "SUB9_staggered":    [(k/9, (4*k % 9)/9) for k in range(9)],
 }
 
-# Compact +-1 pixel integer steps for SUR2-SUR9 (every pointing hits a unique
-# physical pixel inside a 3x3 pixel footprint; SUR4 matches Stefano's sketch)
+# Compact +-1 pixel integer steps for SUR2-SUR9 (every exposure lands in a
+# distinct physical pixel inside a 3x3 footprint; SUR4 matches Stefano's sketch)
 SUR_INT_OFFSETS = {
     2: [(0, 0), (1, 1)],
     3: [(0, 0), (1, -1), (-1, 1)],
@@ -95,7 +92,7 @@ SUR_INT_OFFSETS = {
     5: [(0, 0), (1, 0), (0, 1), (-1, 0), (0, -1)],
     6: [(0, 0), (1, 0), (0, 1), (1, 1), (-1, 0), (0, -1)],
     7: [(0, 0), (1, 0), (0, 1), (1, 1), (-1, 0), (0, -1), (-1, -1)],
-    8: [(0, 0), (1, 0), (0, 1), (1, 1), (-1, 0), (0, -1), (-1, -1), (1, -1)],
+    8: [(0, 0), (1, 0), (0, 1), (-1, 0), (1, 1), (0, -1), (-1, -1), (1, -1)],
     9: [(0, 0), (1, 0), (0, 1), (1, 1), (-1, 0), (0, -1), (-1, -1), (1, -1), (-1, 1)],
 }
 
@@ -124,8 +121,8 @@ def covering_radius(phases, grid_n=100):
     pts = np.asarray(phases, dtype=float) % 1.0
     g = np.linspace(0, 1, grid_n, endpoint=False)
     gx, gy = np.meshgrid(g, g)
-    grid = np.column_stack([gx.ravel(), gy.ravel()])  # (M, 2)
-    d = torus_dist(grid[:, None, :], pts[None, :, :])  # (M, N)
+    grid = np.column_stack([gx.ravel(), gy.ravel()])
+    d = torus_dist(grid[:, None, :], pts[None, :, :])
     return float(d.min(axis=1).max())
 
 def min_pair_dist(phases):
@@ -150,7 +147,7 @@ def evaluate_across_scas(arcsec_offsets, target_phases):
 # -------------------------------------------------------------------------
 # 5. PRINT SUMMARY TABLE TO CONSOLE
 # -------------------------------------------------------------------------
-print(f"18-SCA Pixel Scale Stats (arcsec/pix):")
+print("18-SCA Pixel Scale Stats (arcsec/pix):")
 print(f"  X: mean={MEAN_SX:.4f}, min={df_sca['x_scale'].min():.4f}, max={df_sca['x_scale'].max():.4f}")
 print(f"  Y: mean={MEAN_SY:.4f}, min={df_sca['y_scale'].min():.4f}, max={df_sca['y_scale'].max():.4f}")
 print(f"  G: mean={MEAN_SG:.4f}\n")
@@ -176,7 +173,7 @@ for n in range(2, 10):
 # -------------------------------------------------------------------------
 # 6. FIGURE 1: SCALE ERROR BUDGET ACROSS ALL 18 SCAs
 # -------------------------------------------------------------------------
-fig, axes = plt.subplots(1, 2, figsize=(13, 4.8), sharey=True)
+fig, axes = plt.subplots(1, 2, figsize=(13, 4.9), sharey=True)
 x_idx = np.arange(18)
 sca_labels = df_sca["sca"].tolist()
 
@@ -195,9 +192,10 @@ for ax, col, label, aniso_ref in [
     ax.plot(x_idx, err_ani, "^-", label=f'Anisotropic mean ({aniso_ref:.4f}")', color="#1f77b4", lw=2)
     ax.set_xticks(x_idx)
     ax.set_xticklabels(sca_labels, rotation=60, fontsize=8)
+    ax.set_ylim(-3.2, 8.2)  # Extra headroom so legend never clips WFI15
     ax.set_title(label, fontsize=11, fontweight="bold")
     ax.grid(alpha=0.3)
-    ax.legend(fontsize=8.5)
+    ax.legend(fontsize=8.5, loc="upper right")
 
 axes[0].set_ylabel("Commanded / Actual Pixel Throw Error (%)")
 fig.suptitle("Roman WFI Scale Error Budget Across 18 SCAs (Tony's SIAF Scales)", fontsize=13, fontweight="bold")
@@ -206,17 +204,16 @@ fig.savefig(OUT_DIR / "fig1_scale_budget.png", dpi=180)
 plt.close(fig)
 
 # -------------------------------------------------------------------------
-# 7. FIGURE 2: LEGACY NIRCAM vs NEW PURE SUB (SUB2-SUB9, ALL 18 SCAs)
+# 7. FIGURE 2: LEGACY NIRCAM vs NEW PURE SUB PHASES (MOD 1, ALL 18 SCAs)
 # -------------------------------------------------------------------------
-fig, axes = plt.subplots(2, 4, figsize=(14, 7.2))
+fig, axes = plt.subplots(2, 4, figsize=(14.5, 7.6), sharex=True, sharey=True)
 for idx, n in enumerate(range(2, 10)):
     ax = axes.flat[idx]
     tgt = np.asarray(TARGET_PHASES_SYMM[n])
     leg_ach, _ = evaluate_across_scas(LEGACY_ARCSEC[n], tgt)
     sub_arc = phases_to_arcsec(center_phases(tgt))
-    sub_ach, sub_err = evaluate_across_scas(sub_arc, tgt)
+    sub_ach, _ = evaluate_across_scas(sub_arc, tgt)
 
-    # Plot all 18 SCAs
     ax.scatter(leg_ach[:, :, 0].ravel(), leg_ach[:, :, 1].ravel(),
                s=18, alpha=0.35, color="#d62728", marker="x", label="Legacy (18 SCAs)")
     ax.scatter(sub_ach[:, :, 0].ravel(), sub_ach[:, :, 1].ravel(),
@@ -232,6 +229,11 @@ for idx, n in enumerate(range(2, 10)):
     ax.grid(alpha=0.25)
     if idx == 0:
         ax.legend(fontsize=7.5, loc="upper right")
+
+for ax in axes[1, :]:
+    ax.set_xlabel("Subpixel X Phase (mod 1)", fontsize=9.5)
+for ax in axes[:, 0]:
+    ax.set_ylabel("Subpixel Y Phase (mod 1)", fontsize=9.5)
 
 fig.suptitle("Unit-Cell Subpixel Phase Coverage Across All 18 SCAs: Legacy NIRCam vs. Proposed Pure SUB",
              fontsize=13, fontweight="bold")
@@ -258,7 +260,6 @@ for ax, (title, pts) in zip(axes, comparisons):
     uy = len(np.unique(np.round(p[:, 1], 4)))
 
     ax.scatter(p[:, 0], p[:, 1], s=75, color="#1f77b4", zorder=3)
-    # 1D marginal ticks on bottom and left axes
     ax.scatter(p[:, 0], np.full(len(p), -0.04), s=25, color="#d62728", marker="^", clip_on=False)
     ax.scatter(np.full(len(p), -0.04), p[:, 1], s=25, color="#2ca02c", marker=">", clip_on=False)
     for k, (px, py) in enumerate(p, 1):
@@ -278,11 +279,10 @@ plt.close(fig)
 # -------------------------------------------------------------------------
 # 9. FIGURE 4: INTEGER STEP DEGRADATION CURVE (SUB vs SUR)
 # -------------------------------------------------------------------------
-k_steps = np.arange(0, 6)  # integer pixel skip magnitude k = 0..5
+k_steps = np.arange(0, 6)
 max_errs_aniso, rms_errs_aniso = [], []
 max_errs_011, rms_errs_011 = [], []
 
-# Evaluate SUB4 + k*(integer offsets) across all 18 SCAs
 base_sub4 = center_phases(TARGET_PHASES_SYMM[4])
 base_int4 = np.asarray(SUR_INT_OFFSETS[4], dtype=float)
 
@@ -312,7 +312,143 @@ fig.savefig(OUT_DIR / "fig4_integer_throw_tradeoff.png", dpi=180)
 plt.close(fig)
 
 # -------------------------------------------------------------------------
-# 10. EXPORT PRD-FORMATTED CANDIDATE TABLES
+# 10. FIGURE 5 (NEW): ACTUAL COMMANDED POSITIONS BEFORE vs AFTER (ARCSEC)
+# -------------------------------------------------------------------------
+fig, axes = plt.subplots(2, 4, figsize=(15, 7.8), sharex=True, sharey=True)
+half_x, half_y = 0.5 * MEAN_SX, 0.5 * MEAN_SY
+
+for idx, n in enumerate(range(2, 10)):
+    ax = axes.flat[idx]
+    leg = np.asarray(LEGACY_ARCSEC[n])
+    new = phases_to_arcsec(center_phases(TARGET_PHASES_SYMM[n]))
+
+    # Shaded 1-pixel box centered on Exposure 1 at (0, 0)
+    ax.add_patch(Rectangle((-half_x, -half_y), 2 * half_x, 2 * half_y,
+                           facecolor="#eeeeee", edgecolor="#888888", ls="--", lw=1.0, zorder=0,
+                           label="±0.5 px box" if idx == 0 else None))
+    ax.axhline(0, color="#cccccc", lw=0.8, zorder=1)
+    ax.axvline(0, color="#cccccc", lw=0.8, zorder=1)
+
+    # Legacy path + numbered points
+    ax.plot(leg[:, 0], leg[:, 1], "--", color="#d62728", alpha=0.45, lw=1.1, zorder=2)
+    ax.scatter(leg[:, 0], leg[:, 1], s=42, color="#d62728", marker="x", lw=1.6, zorder=3,
+               label="Legacy NIRCam" if idx == 0 else None)
+    for k, (x, y) in enumerate(leg, 1):
+        if k > 1:
+            ax.text(x + 0.004, y - 0.009, str(k), color="#b22222", fontsize=7.5, alpha=0.85)
+
+    # New pure SUB path + numbered points
+    ax.plot(new[:, 0], new[:, 1], "-", color="#1f77b4", alpha=0.55, lw=1.3, zorder=4)
+    ax.scatter(new[:, 0], new[:, 1], s=45, color="#1f77b4", marker="o", zorder=5,
+               label="New Pure SUB" if idx == 0 else None)
+    for k, (x, y) in enumerate(new, 1):
+        ax.text(x + 0.004, y + 0.004, str(k), color="#0d47a1", fontsize=8, fontweight="bold")
+
+    max_leg = np.max(np.hypot(leg[:, 0], leg[:, 1]))
+    max_new = np.max(np.hypot(new[:, 0], new[:, 1]))
+    ax.set_title(f"SUB{n}  (Max throw: {max_leg:.3f}\" → {max_new:.3f}\")", fontsize=9.8, fontweight="bold")
+    ax.set_xlim(-0.125, 0.125)
+    ax.set_ylim(-0.125, 0.125)
+    ax.set_aspect("equal")
+    ax.grid(alpha=0.2)
+    if idx == 0:
+        ax.legend(fontsize=7.5, loc="lower left")
+
+for ax in axes[1, :]:
+    ax.set_xlabel("Commanded ΔX (arcsec)", fontsize=9.5)
+for ax in axes[:, 0]:
+    ax.set_ylabel("Commanded ΔY (arcsec)", fontsize=9.5)
+
+fig.suptitle("Actual Commanded Dither Positions (Arcsec): Legacy NIRCam vs. Proposed Pure SUB",
+             fontsize=13, fontweight="bold")
+fig.tight_layout()
+fig.savefig(OUT_DIR / "fig5_actual_positions_before_after.png", dpi=180)
+plt.close(fig)
+
+# -------------------------------------------------------------------------
+# 11. FIGURE 6 (NEW): ACTUAL COMMANDED SUR POSITIONS ON 3x3 PIXEL GRID
+# -------------------------------------------------------------------------
+fig, axes = plt.subplots(2, 4, figsize=(15, 7.8), sharex=True, sharey=True)
+
+for idx, n in enumerate(range(2, 10)):
+    ax = axes.flat[idx]
+    sur_pix = center_phases(TARGET_PHASES_SYMM[n]) + np.asarray(SUR_INT_OFFSETS[n], dtype=float)
+    sur_arc = phases_to_arcsec(sur_pix)
+
+    # Shade central pixel (0,0) and draw pixel cell boundaries at +-0.5, +-1.5 px
+    ax.add_patch(Rectangle((-0.5 * MEAN_SX, -0.5 * MEAN_SY), MEAN_SX, MEAN_SY,
+                           facecolor="#ececec", edgecolor="none", zorder=0))
+    for b in [-1.5, -0.5, 0.5, 1.5]:
+        ax.axvline(b * MEAN_SX, color="#999999", ls="--", lw=0.8, zorder=1)
+        ax.axhline(b * MEAN_SY, color="#999999", ls="--", lw=0.8, zorder=1)
+
+    ax.plot(sur_arc[:, 0], sur_arc[:, 1], "-", color="#2ca02c", alpha=0.55, lw=1.3, zorder=2)
+    ax.scatter(sur_arc[:, 0], sur_arc[:, 1], s=50, color="#2ca02c", edgecolors="#145214",
+               lw=0.8, zorder=3, label="SUR (±1 px + subpix)" if idx == 0 else None)
+    ax.scatter([0], [0], s=65, color="#111111", marker="*", zorder=4,
+               label="Exp 1 origin (0, 0)" if idx == 0 else None)
+
+    for k, (x, y) in enumerate(sur_arc, 1):
+        ax.text(x + 0.007, y + 0.007, str(k), color="#0b3d0b", fontsize=8.5, fontweight="bold")
+
+    max_throw = np.max(np.hypot(sur_arc[:, 0], sur_arc[:, 1]))
+    ax.set_title(f"SUR{n}  (Max throw: {max_throw:.3f}\" ≈ {max_throw/MEAN_SG:.2f} px)",
+                 fontsize=9.8, fontweight="bold")
+    ax.set_xlim(-0.22, 0.22)
+    ax.set_ylim(-0.22, 0.22)
+    ax.set_aspect("equal")
+    if idx == 0:
+        ax.legend(fontsize=7.5, loc="lower left")
+
+for ax in axes[1, :]:
+    ax.set_xlabel("Commanded ΔX (arcsec)", fontsize=9.5)
+for ax in axes[:, 0]:
+    ax.set_ylabel("Commanded ΔY (arcsec)", fontsize=9.5)
+
+fig.suptitle("Proposed SUR Actual Positions (Arcsec) Over 3×3 Pixel Grid (Dashed Lines = Pixel Cell Borders)",
+             fontsize=13, fontweight="bold")
+fig.tight_layout()
+fig.savefig(OUT_DIR / "fig6_sur_actual_positions.png", dpi=180)
+plt.close(fig)
+
+# -------------------------------------------------------------------------
+# 12. FIGURE 7 (NEW): SUR SUBPIXEL PHASES ACROSS ALL 18 SCAs (MOD 1)
+# -------------------------------------------------------------------------
+fig, axes = plt.subplots(2, 4, figsize=(14.5, 7.6), sharex=True, sharey=True)
+for idx, n in enumerate(range(2, 10)):
+    ax = axes.flat[idx]
+    tgt = np.asarray(TARGET_PHASES_SYMM[n])
+    sur_pix = center_phases(tgt) + np.asarray(SUR_INT_OFFSETS[n], dtype=float)
+    sur_arc = phases_to_arcsec(sur_pix)
+    sur_ach, sur_err = evaluate_across_scas(sur_arc, tgt)
+
+    ax.scatter(sur_ach[:, :, 0].ravel(), sur_ach[:, :, 1].ravel(),
+               s=22, alpha=0.55, color="#2ca02c", marker="o", label="SUR (18 SCAs)")
+    ax.scatter(tgt[:, 0], tgt[:, 1], s=75, facecolors="none", edgecolors="k", lw=1.4, label="Target")
+
+    sur_cov = np.mean([covering_radius(sur_ach[i]) for i in range(18)])
+    ax.set_title(f"SUR{n}  (CovRad={sur_cov:.3f}, MaxErr={sur_err.max():.3f} px)",
+                 fontsize=9.5, fontweight="bold")
+    ax.set_xlim(-0.05, 1.05)
+    ax.set_ylim(-0.05, 1.05)
+    ax.set_aspect("equal")
+    ax.grid(alpha=0.25)
+    if idx == 0:
+        ax.legend(fontsize=7.5, loc="upper right")
+
+for ax in axes[1, :]:
+    ax.set_xlabel("Subpixel X Phase (mod 1)", fontsize=9.5)
+for ax in axes[:, 0]:
+    ax.set_ylabel("Subpixel Y Phase (mod 1)", fontsize=9.5)
+
+fig.suptitle("SUR Unit-Cell Subpixel Phase Coverage Across All 18 SCAs (With ±1 Pixel Integer Steps)",
+             fontsize=13, fontweight="bold")
+fig.tight_layout()
+fig.savefig(OUT_DIR / "fig7_sur_phases_18sca.png", dpi=180)
+plt.close(fig)
+
+# -------------------------------------------------------------------------
+# 13. EXPORT PRD-FORMATTED CANDIDATE TABLES
 # -------------------------------------------------------------------------
 def write_prd_table(filepath, patterns_dict):
     lines = []
@@ -338,4 +474,4 @@ for n in range(2, 10):
 write_prd_table(OUT_DIR / "WfiImagingSubpixel_CANDIDATE_SUB.txt", sub_only)
 write_prd_table(OUT_DIR / "WfiImagingSubpixel_CANDIDATE_SUB_SUR.txt", sub_and_sur)
 
-print(f"\nSaved 4 figures and 2 candidate PRD tables to: {OUT_DIR.resolve()}")
+print(f"\nSaved 7 figures and 2 candidate PRD tables to: {OUT_DIR.resolve()}")
