@@ -10,6 +10,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 from pathlib import Path
+from itertools import permutations, combinations
 
 OUT_DIR = Path("subpixel_review_outputs")
 OUT_DIR.mkdir(exist_ok=True)
@@ -150,6 +151,44 @@ def apply_2x4_layout(fig):
     """Consistent spacing for 2x4 equal-aspect grids so row-2 titles never clip row-1 x-axes."""
     fig.subplots_adjust(top=0.89, bottom=0.08, left=0.06, right=0.985, hspace=0.28, wspace=0.09)
 
+def shortest_path_order(pts):
+    """Return index order starting at 0 that minimizes total slew distance
+    (breaking exact ties in favor of a clockwise spiral around the origin)."""
+    p = np.asarray(pts, dtype=float)
+    n = len(p)
+    if n <= 2:
+        return list(range(n))
+
+    diff = p[:, None, :] - p[None, :, :]
+    dist = np.hypot(diff[:, :, 0], diff[:, :, 1])
+    cross = p[:, None, 0] * p[None, :, 1] - p[:, None, 1] * p[None, :, 0]
+
+    best_key = None
+    best_order = None
+    for perm in permutations(range(1, n)):
+        order = (0,) + perm
+        path_len = sum(dist[order[i], order[i + 1]] for i in range(n - 1))
+        winding = sum(cross[order[i], order[i + 1]] for i in range(n - 1))  # <0 is clockwise
+        key = (round(path_len, 9), winding)
+        if best_key is None or key < best_key:
+            best_key = key
+            best_order = order
+    return list(best_order)
+
+def build_ordered_sur(n):
+    """Return (sur_pix, sur_arc, sur_tgt, raw_len, opt_len) ordered for shortest slew."""
+    tgt = np.asarray(TARGET_PHASES_SYMM[n], dtype=float)
+    sur_pix = center_phases(tgt) + np.asarray(SUR_INT_OFFSETS[n], dtype=float)
+    sur_arc = phases_to_arcsec(sur_pix)
+
+    raw_len = float(np.sum(np.hypot(*np.diff(sur_arc, axis=0).T)))
+    order = shortest_path_order(sur_arc)
+    sur_pix, sur_arc, sur_tgt = sur_pix[order], sur_arc[order], tgt[order]
+    opt_len = float(np.sum(np.hypot(*np.diff(sur_arc, axis=0).T)))
+    return sur_pix, sur_arc, sur_tgt, raw_len, opt_len
+
+ORDERED_SUR = {n: build_ordered_sur(n) for n in range(2, 10)}
+
 # -------------------------------------------------------------------------
 # 5. PRINT SUMMARY TABLE TO CONSOLE
 # -------------------------------------------------------------------------
@@ -158,8 +197,12 @@ print(f"  X: mean={MEAN_SX:.6f}, min={df_det['x_scale'].min():.6f}, max={df_det[
 print(f"  Y: mean={MEAN_SY:.6f}, min={df_det['y_scale'].min():.6f}, max={df_det['y_scale'].max():.6f}")
 print(f"  G: mean={MEAN_SG:.6f}\n")
 
-print(f"{'Pattern':<8} | {'Legacy CovRad':>13} | {'New CovRad':>10} | {'New MaxErr (18 Det)':>19} | {'SUR MaxErr (18 Det)':>19} | {'SUR MinClear':>12}")
-print("-" * 97)
+print(
+    f"{'Pattern':<8} | {'Legacy CovRad':>13} | {'New CovRad':>10} | "
+    f"{'New MaxErr (18 Det)':>19} | {'SUR MaxErr (18 Det)':>19} | "
+    f"{'SUR MinClear':>12} | {'SUR Slew (Raw -> Opt)':>21}"
+)
+print("-" * 121)
 for n in range(2, 10):
     tgt = TARGET_PHASES_SYMM[n]
     leg_ach, _ = evaluate_across_detectors(LEGACY_ARCSEC[n], tgt)
@@ -170,12 +213,16 @@ for n in range(2, 10):
     sub_ach, sub_err = evaluate_across_detectors(sub_arc, tgt)
     sub_cov = np.mean([covering_radius(sub_ach[i]) for i in range(18)])
 
-    sur_pix = sub_pix + np.asarray(SUR_INT_OFFSETS[n], dtype=float)
-    sur_arc = phases_to_arcsec(sur_pix)
-    _, sur_err = evaluate_across_detectors(sur_arc, tgt)
+    sur_pix, sur_arc, sur_tgt, raw_len, opt_len = ORDERED_SUR[n]
+    _, sur_err = evaluate_across_detectors(sur_arc, sur_tgt)
     min_clear = float(np.min(np.hypot(sur_pix[1:, 0], sur_pix[1:, 1])))
+    slew_str = f'{raw_len:.3f}" -> {opt_len:.3f}"'
 
-    print(f"SUB{n:<5} | {leg_cov:>13.4f} | {sub_cov:>10.4f} | {sub_err.max():>16.4f} px | {sur_err.max():>16.4f} px | {min_clear:>9.2f} px")
+    print(
+        f"SUB{n:<5} | {leg_cov:>13.4f} | {sub_cov:>10.4f} | "
+        f"{sub_err.max():>16.4f} px | {sur_err.max():>16.4f} px | "
+        f"{min_clear:>9.2f} px | {slew_str:>21}"
+    )
 
 # -------------------------------------------------------------------------
 # 6. FIGURE 1: SCALE ERROR BUDGET ACROSS ALL 18 DETECTORS
@@ -380,8 +427,7 @@ fig, axes = plt.subplots(2, 4, figsize=(15.2, 8.4), sharex=True, sharey=True)
 
 for idx, n in enumerate(range(2, 10)):
     ax = axes.flat[idx]
-    sur_pix = center_phases(TARGET_PHASES_SYMM[n]) + np.asarray(SUR_INT_OFFSETS[n], dtype=float)
-    sur_arc = phases_to_arcsec(sur_pix)
+    sur_pix, sur_arc, _, _, opt_len = ORDERED_SUR[n]
 
     ax.add_patch(Rectangle((-0.5 * MEAN_SX, -0.5 * MEAN_SY), MEAN_SX, MEAN_SY,
                            facecolor="#ececec", edgecolor="none", zorder=0))
@@ -399,7 +445,7 @@ for idx, n in enumerate(range(2, 10)):
         ax.text(x + 0.007, y + 0.007, str(k), color="#0b3d0b", fontsize=8.5, fontweight="bold")
 
     max_throw = np.max(np.hypot(sur_arc[:, 0], sur_arc[:, 1]))
-    ax.set_title(f"SUR{n}  (Max throw: {max_throw:.3f}\" ≈ {max_throw/MEAN_SG:.2f} px)",
+    ax.set_title(f'SUR{n}  (MaxR: {max_throw:.3f}", Path: {opt_len:.2f}")',
                  fontsize=9.8, fontweight="bold", pad=7)
     ax.set_xlim(-0.22, 0.22)
     ax.set_ylim(-0.22, 0.22)
@@ -424,9 +470,7 @@ plt.close(fig)
 fig, axes = plt.subplots(2, 4, figsize=(15.2, 8.4), sharex=True, sharey=True)
 for idx, n in enumerate(range(2, 10)):
     ax = axes.flat[idx]
-    tgt = np.asarray(TARGET_PHASES_SYMM[n])
-    sur_pix = center_phases(tgt) + np.asarray(SUR_INT_OFFSETS[n], dtype=float)
-    sur_arc = phases_to_arcsec(sur_pix)
+    _, sur_arc, tgt, _, _ = ORDERED_SUR[n]
     sur_ach, sur_err = evaluate_across_detectors(sur_arc, tgt)
 
     ax.scatter(sur_ach[:, :, 0].ravel(), sur_ach[:, :, 1].ravel(),
@@ -475,10 +519,148 @@ for n in range(2, 10):
     sub_and_sur[f"SUB{n}"] = sub_arc
 
 for n in range(2, 10):
-    sur_pix = center_phases(TARGET_PHASES_SYMM[n]) + np.asarray(SUR_INT_OFFSETS[n], dtype=float)
-    sub_and_sur[f"SUR{n}"] = phases_to_arcsec(sur_pix)
+    _, sur_arc, _, _, _ = ORDERED_SUR[n]
+    sub_and_sur[f"SUR{n}"] = sur_arc
 
 write_prd_table(OUT_DIR / "WfiImagingSubpixel_CANDIDATE_SUB.txt", sub_only)
 write_prd_table(OUT_DIR / "WfiImagingSubpixel_CANDIDATE_SUB_SUR.txt", sub_and_sur)
 
 print(f"\nSaved 7 figures and 2 candidate PRD tables to: {OUT_DIR.resolve()}")
+
+# -------------------------------------------------------------------------
+# 14. JAY ANDERSON / TONY SOHN M1 & M2 QUALITY METRICS (18 DETECTORS)
+# -------------------------------------------------------------------------
+def compute_m1(x_pix, y_pix, ordered_pairs=False):
+    """Wrap-around pairwise distance sum on [0,1)^2.
+    ordered_pairs=False matches Tony's script (i < j); True matches ACS ISR 2023-04 (2x)."""
+    pts = list(zip(x_pix, y_pix))
+    if len(pts) < 2:
+        return 0.0
+    total = 0.0
+    for (x1, y1), (x2, y2) in combinations(pts, 2):
+        dx = (x2 - x1) - np.round(x2 - x1)
+        dy = (y2 - y1) - np.round(y2 - y1)
+        total += np.hypot(dx, dy)
+    return float(2.0 * total if ordered_pairs else total)
+
+def compute_m2(x_pix, y_pix, grid_res=200, linear=False):
+    """Wrap-around nearest-dither integral over [0,1)^2.
+    linear=False matches Tony's script (mean d^2); linear=True matches ISR 2023-04 numbers (0.191/0.382)."""
+    grid_1d = (np.arange(grid_res) + 0.5) / grid_res
+    gx, gy = np.meshgrid(grid_1d, grid_1d)
+    dx = gx[..., None] - np.asarray(x_pix)[None, None, :]
+    dy = gy[..., None] - np.asarray(y_pix)[None, None, :]
+    dx_wrap = dx - np.round(dx)
+    dy_wrap = dy - np.round(dy)
+    min_d2 = np.min(dx_wrap**2 + dy_wrap**2, axis=-1)
+    return float(np.mean(np.sqrt(min_d2)) if linear else np.mean(min_d2))
+
+def eval_m1_m2_18det(arcsec_offsets):
+    """Compute 18-detector mean (and worst-case) M1 and M2 using Tony's F146 SIAF scales."""
+    arc = np.asarray(arcsec_offsets, dtype=float)
+    sx = df_det["x_scale"].to_numpy()
+    sy = df_det["y_scale"].to_numpy()
+    m1_t, m2_t, m2_j = [], [], []
+    for i in range(18):
+        xp = arc[:, 0] / sx[i]
+        yp = arc[:, 1] / sy[i]
+        m1_t.append(compute_m1(xp, yp, ordered_pairs=False))
+        m2_t.append(compute_m2(xp, yp, linear=False))
+        m2_j.append(compute_m2(xp, yp, linear=True))
+    return {
+        "M1_tony": float(np.mean(m1_t)),
+        "M1_jay":  float(2.0 * np.mean(m1_t)),
+        "M2_tony": float(np.mean(m2_t)),
+        "M2_jay":  float(np.mean(m2_j)),
+        "M2_tony_worst": float(np.max(m2_t)),
+        "M2_jay_worst":  float(np.max(m2_j)),
+    }
+
+print("\n18-Detector Mean M1 (higher=better) & M2 (lower=better): Legacy vs. Proposed SUB")
+print("  [Tony's script: M1=unordered sum, M2=mean(d^2) | Jay ISR 2023-04: M1=2x ordered sum, M2=mean(d)]")
+print(
+    f"{'Pattern':<8} | {'Leg M1(T)':>9} -> {'New M1(T)':>9} | "
+    f"{'Leg M2(T)':>9} -> {'New M2(T)':>9} | "
+    f"{'Leg M2(J)':>9} -> {'New M2(J)':>9}"
+)
+print("-" * 86)
+
+sub_metrics = {}
+for n in range(2, 10):
+    leg_m = eval_m1_m2_18det(LEGACY_ARCSEC[n])
+    new_arc = phases_to_arcsec(center_phases(TARGET_PHASES_SYMM[n]))
+    new_m = eval_m1_m2_18det(new_arc)
+    sub_metrics[n] = new_m
+    print(
+        f"SUB{n:<5} | {leg_m['M1_tony']:>9.4f} -> {new_m['M1_tony']:>9.4f} | "
+        f"{leg_m['M2_tony']:>9.5f} -> {new_m['M2_tony']:>9.5f} | "
+        f"{leg_m['M2_jay']:>9.4f} -> {new_m['M2_jay']:>9.4f}"
+    )
+
+print("\nStaggered Alternative Check (18-Detector Mean):")
+for name, pts in STAGGERED_ALTS.items():
+    m = eval_m1_m2_18det(phases_to_arcsec(center_phases(pts)))
+    print(
+        f"  {name:<18} | M1(Tony)={m['M1_tony']:.4f} (Jay={m['M1_jay']:.4f}) | "
+        f"M2(Tony)={m['M2_tony']:.5f} | M2(Jay)={m['M2_jay']:.4f}"
+    )
+
+# -------------------------------------------------------------------------
+# 15. FIGURE 8: PERIODIC ALPHA-LAYER VIEW (LIKE JAY ANDERSON FIG. 16)
+# -------------------------------------------------------------------------
+fig, axes = plt.subplots(2, 4, figsize=(15.2, 8.4), sharex=True, sharey=True)
+
+for idx, n in enumerate(range(2, 10)):
+    ax = axes.flat[idx]
+    tgt = np.asarray(TARGET_PHASES_SYMM[n]) % 1.0
+    sub_arc = phases_to_arcsec(center_phases(tgt))
+    sub_ach, _ = evaluate_across_detectors(sub_arc, tgt)
+
+    # Shift (0, 0) to center of unit cell (optional: comment out next 2 lines to keep Exp 1 at (0,0))
+    # Here we keep native [0, 1) coordinates so it matches Figures 2 & 7 directly.
+    x_all = sub_ach[:, :, 0].ravel()
+    y_all = sub_ach[:, :, 1].ravel()
+
+    # Draw 8 neighboring pixels at low alpha (periodic copies)
+    for ox in (-1, 0, 1):
+        for oy in (-1, 0, 1):
+            if ox == 0 and oy == 0:
+                continue
+            ax.scatter(x_all + ox, y_all + oy, s=18, alpha=0.14, color="#5c7d99",
+                       edgecolors="none", zorder=1,
+                       label="Adjacent pixels (18 Det)" if (idx == 0 and ox == 1 and oy == 1) else None)
+            ax.scatter(tgt[:, 0] + ox, tgt[:, 1] + oy, s=55, facecolors="none",
+                       edgecolors="#666666", lw=0.9, alpha=0.35, zorder=2)
+
+    # Fiducial [0, 1) x [0, 1) pixel boundary
+    ax.add_patch(Rectangle((0.0, 0.0), 1.0, 1.0, facecolor="none",
+                           edgecolor="#333333", ls="--", lw=1.2, zorder=3))
+
+    # Central pixel at full visibility
+    ax.scatter(x_all, y_all, s=22, alpha=0.65, color="#1f77b4", zorder=4,
+               label="Fiducial pixel (18 Det)" if idx == 0 else None)
+    ax.scatter(tgt[:, 0], tgt[:, 1], s=70, facecolors="none", edgecolors="k",
+               lw=1.4, zorder=5, label="Target" if idx == 0 else None)
+
+    m = sub_metrics[n]
+    ax.set_title(f"SUB{n}  (M1={m['M1_tony']:.2f}, M2={m['M2_tony']:.4f})",
+                 fontsize=9.8, fontweight="bold", pad=7)
+    ax.set_xlim(-0.5, 1.5)
+    ax.set_ylim(-0.5, 1.5)
+    ax.set_xticks([-0.5, 0.0, 0.5, 1.0, 1.5])
+    ax.set_yticks([-0.5, 0.0, 0.5, 1.0, 1.5])
+    ax.set_aspect("equal")
+    ax.grid(alpha=0.2)
+    if idx == 0:
+        ax.legend(fontsize=7.2, loc="upper right")
+
+for ax in axes[1, :]:
+    ax.set_xlabel("Subpixel X Phase (pixels)", fontsize=9.5)
+for ax in axes[:, 0]:
+    ax.set_ylabel("Subpixel Y Phase (pixels)", fontsize=9.5)
+
+fig.suptitle("Proposed Pure SUB Periodic Phase Lattice Across All 18 Detectors (Central Pixel + Faded Adjacent Pixels)",
+             fontsize=13, fontweight="bold", y=0.965)
+apply_2x4_layout(fig)
+fig.savefig(OUT_DIR / "fig8_sub_alpha_tiled.png", dpi=180)
+plt.close(fig)
